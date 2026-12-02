@@ -76,6 +76,17 @@ This is supported by <<promise, promise>>, <<generator, generator>> and <<gather
 The `race` will invoke the functions of the `awaitable` as if used in a `co_await` expression
 or not evaluate them at all.
 
+When a <<task, task>> is passed as an lvalue, `race` stops waiting for it when
+another operation wins, but the task itself keeps running. In particular, it
+may be resumed after the coroutine that created it has completed. Pass the
+task as an rvalue to let `race` interrupt or cancel it, as described in
+<<interrupt_await,Interrupt Wait>>:
+
+[source,cpp]
+----
+co_await cobalt::race(std::move(t), timer.async_wait());
+----
+
 [#left_race]
 === `left_race`
 
