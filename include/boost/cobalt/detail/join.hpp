@@ -184,6 +184,8 @@ struct join_variadic_impl
       return true;
     }
 
+    asio::cancellation_slot cl;
+
     template<typename H>
     auto await_suspend(
           std::coroutine_handle<H> h
@@ -215,6 +217,8 @@ struct join_variadic_impl
               if (cs)
                 cs->emit(ct);
           });
+      if constexpr (requires {h.promise().get_cancellation_slot();})
+        cl = h.promise().get_cancellation_slot();
 
       this->coro.reset(h.address());
       return true;
@@ -223,6 +227,8 @@ struct join_variadic_impl
     BOOST_COBALT_MSVC_NOINLINE
     auto await_resume()
     {
+      if (cl.is_connected())
+        cl.clear();
       if (error)
         std::rethrow_exception(error);
       if constexpr(!all_void)
@@ -237,6 +243,8 @@ struct join_variadic_impl
 
     auto await_resume(const as_tuple_tag &)
     {
+      if (cl.is_connected())
+        cl.clear();
       using t = decltype(await_resume());
       if constexpr(!all_void)
       {
@@ -258,6 +266,8 @@ struct join_variadic_impl
 
     auto await_resume(const as_result_tag &)
     {
+      if (cl.is_connected())
+        cl.clear();
       using t = decltype(await_resume());
       using rt = system::result<t, std::exception_ptr>;
       if (error)
@@ -442,6 +452,8 @@ struct join_ranged_impl
     }
 
 
+    asio::cancellation_slot cl;
+
     template<typename H>
     auto await_suspend(
         std::coroutine_handle<H> h
@@ -474,6 +486,8 @@ struct join_ranged_impl
               if (cs)
                 cs->emit(ct);
           });
+      if constexpr (requires {h.promise().get_cancellation_slot();})
+        cl = h.promise().get_cancellation_slot();
 
 
       this->coro.reset(h.address());
@@ -482,6 +496,8 @@ struct join_ranged_impl
 
     auto await_resume(const as_tuple_tag & )
     {
+      if (cl.is_connected())
+        cl.clear();
 #if defined(BOOST_COBALT_NO_PMR)
       std::vector<result_type> rr;
 #else
@@ -501,6 +517,8 @@ struct join_ranged_impl
 
     auto await_resume(const as_result_tag & )
     {
+      if (cl.is_connected())
+        cl.clear();
 #if defined(BOOST_COBALT_NO_PMR)
       std::vector<result_type> rr;
 #else
@@ -521,6 +539,8 @@ struct join_ranged_impl
     BOOST_COBALT_MSVC_NOINLINE
     auto await_resume()
     {
+      if (cl.is_connected())
+        cl.clear();
       if (error)
         std::rethrow_exception(error);
       if constexpr (!std::is_void_v<result_type>)
