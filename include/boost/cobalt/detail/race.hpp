@@ -301,6 +301,8 @@ struct race_variadic_impl
       return last_forked.done();
     }
 
+    asio::cancellation_slot cl;
+
     template<typename H>
     auto await_suspend(
         std::coroutine_handle<H> h,
@@ -336,6 +338,8 @@ struct race_variadic_impl
               if (cs)
                 cs->emit(ct);
           });
+      if constexpr (requires {h.promise().get_cancellation_slot();})
+        cl = h.promise().get_cancellation_slot();
 
       this->coro.reset(h.address());
       return true;
@@ -344,6 +348,8 @@ struct race_variadic_impl
     BOOST_COBALT_MSVC_NOINLINE
     auto await_resume()
     {
+      if (cl.is_connected())
+        cl.clear();
       if (error)
         std::rethrow_exception(error);
       if constexpr (all_void)
@@ -354,6 +360,8 @@ struct race_variadic_impl
 
     auto await_resume(const as_tuple_tag &)
     {
+      if (cl.is_connected())
+        cl.clear();
       if constexpr (all_void)
         return std::make_tuple(error, index);
       else
@@ -363,6 +371,8 @@ struct race_variadic_impl
     auto await_resume(const as_result_tag & )
         -> system::result<std::conditional_t<all_void, std::size_t, variant2::variant<void_as_monostate<co_await_result_t<Args>>...>>, std::exception_ptr>
     {
+      if (cl.is_connected())
+        cl.clear();
       if (error)
         return {system::in_place_error, error};
       if constexpr (all_void)
@@ -614,6 +624,8 @@ struct race_ranged_impl
       return last_forked.done();
     }
 
+    asio::cancellation_slot cl;
+
     template<typename H>
     auto await_suspend(std::coroutine_handle<H> h,
                        const boost::source_location & loc = BOOST_CURRENT_LOCATION)
@@ -647,6 +659,8 @@ struct race_ranged_impl
               if (cs)
                 cs->emit(ct);
           });
+      if constexpr (requires {h.promise().get_cancellation_slot();})
+        cl = h.promise().get_cancellation_slot();
 
       this->coro.reset(h.address());
       return true;
@@ -655,6 +669,8 @@ struct race_ranged_impl
     BOOST_COBALT_MSVC_NOINLINE
     auto await_resume()
     {
+      if (cl.is_connected())
+        cl.clear();
       if (error)
         std::rethrow_exception(error);
       if constexpr (std::is_void_v<result_type>)
@@ -665,6 +681,8 @@ struct race_ranged_impl
 
     auto await_resume(const as_tuple_tag &)
     {
+      if (cl.is_connected())
+        cl.clear();
       if constexpr (std::is_void_v<result_type>)
         return std::make_tuple(error, index);
       else
@@ -674,6 +692,8 @@ struct race_ranged_impl
     auto await_resume(const as_result_tag & )
     -> system::result<std::conditional_t<std::is_void_v<result_type>, std::size_t, std::pair<std::size_t, result_type>>, std::exception_ptr>
     {
+      if (cl.is_connected())
+        cl.clear();
       if (error)
         return {system::in_place_error, error};
       if constexpr (std::is_void_v<result_type>)

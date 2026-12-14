@@ -155,6 +155,8 @@ struct gather_variadic_impl
       return true;
     }
 
+    asio::cancellation_slot cl;
+
     template<typename H>
     auto await_suspend(
           std::coroutine_handle<H> h
@@ -182,6 +184,8 @@ struct gather_variadic_impl
             for (auto & cs : cancel)
               cs.emit(ct);
           });
+      if constexpr (requires {h.promise().get_cancellation_slot();})
+        cl = h.promise().get_cancellation_slot();
 
 
       this->coro.reset(h.address());
@@ -194,6 +198,8 @@ struct gather_variadic_impl
     BOOST_COBALT_MSVC_NOINLINE
     std::tuple<result_part<Args> ...> await_resume()
     {
+      if (cl.is_connected())
+        cl.clear();
       return mp11::tuple_transform(
           []<typename T>(variant2::variant<variant2::monostate, T, std::exception_ptr> & var)
               -> system::result<monostate_as_void<T>, std::exception_ptr>
@@ -353,6 +359,8 @@ struct gather_ranged_impl
       return true;
     }
 
+    asio::cancellation_slot cl;
+
     template<typename H>
     auto await_suspend(
           std::coroutine_handle<H> h
@@ -381,6 +389,8 @@ struct gather_ranged_impl
             for (auto & cs : cancel)
               cs.emit(ct);
           });
+      if constexpr (requires {h.promise().get_cancellation_slot();})
+        cl = h.promise().get_cancellation_slot();
 
       this->coro.reset(h.address());
       return true;
@@ -389,6 +399,8 @@ struct gather_ranged_impl
     BOOST_COBALT_MSVC_NOINLINE
     auto await_resume()
     {
+      if (cl.is_connected())
+        cl.clear();
 #if !defined(BOOST_COBALT_NO_PMR)
       pmr::vector<result_type> res{result.size(), this_thread::get_allocator()};
 #else
