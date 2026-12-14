@@ -36,10 +36,20 @@
 #include <vector>
 
 
+namespace boost::cobalt
+{
+template<typename Return> struct promise;
+template<typename Yield, typename Push> struct generator;
+}
+
 namespace boost::cobalt::detail
 {
 
 struct left_race_tag {};
+
+template<typename T> constexpr bool is_eager_coroutine = false;
+template<typename Return> constexpr bool is_eager_coroutine<promise<Return>> = true;
+template<typename Yield, typename Push> constexpr bool is_eager_coroutine<generator<Yield, Push>> = true;
 
 // helpers it determining the type of things;
 template<typename Base, // range of aw
@@ -77,6 +87,11 @@ struct race_traits
     if constexpr (interruptible)
         static_cast<interruptible_type>(aw).interrupt_await();
   }
+
+  // A promise or generator handed over by value is already running, so its arm must be started even once the
+  // race is decided: left alone, it would be destroyed with the race, cancelled and never awaited. Any other arm
+  // does nothing until awaited and is skipped once the race is decided.
+  constexpr static bool owned_coroutine = !is_lvalue && is_eager_coroutine<std::decay_t<Awaitable>>;
 
 };
 
@@ -167,11 +182,17 @@ struct race_variadic_impl
       error = std::move(res).error();
     }
 
+    constexpr static bool owns_coroutines = (race_traits<Args>::owned_coroutine || ...);
+
     template<std::size_t Idx>
     static detail::fork await_impl(awaitable & this_)
     BOOST_TRY
     {
       using traits = race_traits<mp11::mp_at_c<mp11::mp_list<Args...>, Idx>>;
+
+      if constexpr (!traits::owned_coroutine)
+        if (this_.has_result())
+          co_return;
 
       typename traits::actual_awaitable aw_{
           get_awaitable_type(
@@ -298,7 +319,7 @@ struct race_variadic_impl
     bool await_ready()
     {
       last_forked = impls[0](*this);
-      return last_forked.done();
+      return last_forked.done() && !owns_coroutines;
     }
 
     template<typename H>
@@ -309,20 +330,21 @@ struct race_variadic_impl
       this->loc = loc;
 
       this->exec = cobalt::detail::get_executor(h);
-      last_forked.release().resume();
-
-      if (!this->outstanding_work()) // already done, resume rightaway.
-        return false;
+      if (last_forked.done())
+        last_forked.release();
+      else
+        last_forked.release().resume();
 
       for (std::size_t idx = 1u;
            idx < tuple_size; idx++) // we'
       {
         auto l = impls[idx](*this);
-        const auto d = l.done();
         l.release();
-        if (d)
-          break;
       }
+
+      // arms started after the race was decided missed its cancellation
+      if (this->has_result())
+        cancel_all();
 
       if (!this->outstanding_work()) // already done, resume rightaway.
         return false;
@@ -509,6 +531,10 @@ struct race_ranged_impl
     static detail::fork await_impl(awaitable & this_, std::size_t idx)
     BOOST_TRY
     {
+      if constexpr (!traits::owned_coroutine)
+        if (this_.has_result())
+          co_return;
+
       typename traits::actual_awaitable aw_{
           get_awaitable_type(
               static_cast<typename traits::awaitable>(*std::next(std::begin(this_.aws), idx))
@@ -572,7 +598,7 @@ struct race_ranged_impl
         if constexpr (std::is_void_v<decltype(aw_.await_resume())>)
         {
           auto val = aw.await_resume();
-          if (val.has_error())
+          if (this_.index == idx && val.has_error())
             this_.assign_error(val);
         }
         else
@@ -611,7 +637,7 @@ struct race_ranged_impl
     {
 
       last_forked = await_impl(*this, reorder.front());
-      return last_forked.done();
+      return last_forked.done() && !traits::owned_coroutine;
     }
 
     template<typename H>
@@ -620,20 +646,21 @@ struct race_ranged_impl
     {
       this->loc = loc;
       this->exec = detail::get_executor(h);
-      last_forked.release().resume();
-
-      if (!this->outstanding_work()) // already done, resume rightaway.
-        return false;
+      if (last_forked.done())
+        last_forked.release();
+      else
+        last_forked.release().resume();
 
       for (auto itr = std::next(reorder.begin());
            itr < reorder.end(); std::advance(itr, 1)) // we'
       {
         auto l = await_impl(*this, *itr);
-        auto d = l.done();
         l.release();
-        if (d)
-          break;
       }
+
+      // arms started after the race was decided missed its cancellation
+      if (this->has_result())
+        cancel_all();
 
       if (!this->outstanding_work()) // already done, resume rightaway.
         return false;
