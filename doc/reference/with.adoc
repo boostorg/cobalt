@@ -19,8 +19,9 @@ cobalt::promise<void> outer()
 }
 ----
 
-The teardown can either be done by providing an `await_exit` member function or a `tag_invoke` function
-that returns an <<awaitable, awaitable>> or by providing the teardown as the third argument to `with`.
+The teardown can be an `await_exit` member function or a callable passed as
+the third argument to `with`. In either case it returns an <<awaitable, awaitable>>.
+The callable receives the resource and a `std::exception_ptr`.
 
 [source,cpp]
 ----
@@ -28,16 +29,16 @@ using ws_stream = beast::websocket::stream<asio::ip::tcp::socket>;
 cobalt::promise<ws_stream> connect(urls::url); // <1>
 cobalt::promise<void>   disconnect(ws_stream &ws); // <2>
 
-auto teardown(const boost::cobalt::with_exit_tag & wet , ws_stream & ws, std::exception_ptr e)
-{
-  return disconnect(ws);
-}
-
 cobalt::promise<void> run_session(ws_stream & ws);
 
 cobalt::main co_main(int argc, char * argv[])
 {
-  co_await cobalt::with(co_await connect(argv[1]), &run_session, &teardown);
+  if (argc < 2)
+    co_return 1;
+
+  co_await cobalt::with(
+      co_await connect(urls::url(argv[1])), &run_session,
+      [](auto && ws, std::exception_ptr) { return disconnect(ws); });
   co_return 0;
 }
 ----
